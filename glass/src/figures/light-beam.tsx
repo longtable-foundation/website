@@ -1,15 +1,19 @@
 import { useEffect, useRef } from 'react'
 
 // Two light streaks meeting at a hot point, after the "Lights BG" Unicorn Studio scene.
-// A warm cone opens to the left, a narrower cool cone to the right. They ignite as one thin
-// line, split apart, then each breathes, tilts and drifts on its own slow cycle.
+// They start apart at opposite edges, reach for each other, accelerate as if pulled together,
+// and connect in a burst of light. The warm cone then opens to the left, the cool one to the
+// right, and each breathes, tilts and drifts on its own slow cycle.
 
 const VERT = `attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}`
 
 const FRAG = `precision highp float;
 uniform vec2 uRes;
 uniform float uTime;
-uniform float uIntro;
+uniform float uLive;
+uniform float uReach;
+uniform float uOpen;
+uniform float uFlash;
 uniform vec2 uFocus;
 uniform float uSpread;
 
@@ -29,49 +33,80 @@ void main(){
   float aspect=uRes.x/uRes.y;
   vec2 uv=gl_FragCoord.xy/uRes;
   float t=uTime;
-  float ig=smoothstep(0.,1.,uIntro);
-  float open=smoothstep(.25,1.,uIntro);
+  float open=uOpen;
 
-  // The pinch point drifts a little along the beam.
-  vec2 f=uFocus+vec2(.018*sin(t*.31)+.01*wave(t*.4,3.),.006*wave(t*.27,9.));
+  // The pinch point drifts a little along the beam once the streaks have joined.
+  vec2 f=uFocus+vec2(.018*sin(t*.31)+.01*wave(t*.4,3.),.006*wave(t*.27,9.))*open;
   vec2 p=(uv-f)*vec2(aspect,1.);
 
+  // Where each streak's leading tip is: from its own edge of the frame to the pinch point.
+  float lTip=mix(-f.x*aspect-.1,0.,uReach);
+  float rTip=mix((1.-f.x)*aspect+.1,0.,uReach);
+  float lBody=1.-smoothstep(lTip-.16,lTip+.004,p.x);
+  float rBody=smoothstep(rTip-.004,rTip+.16,p.x);
+
   // Warm streak: opens to the left; its angle breathes and its axis tilts slowly.
-  float lOpen=uSpread*(1.+.22*sin(t*.53)+.12*wave(t*.35,1.))*mix(.04,1.,open);
-  float lTilt=.05*sin(t*.23)+.03*wave(t*.3,5.);
+  float lOpen=uSpread*(1.+.22*sin(t*.53)+.12*wave(t*.35,1.))*mix(.035,1.,open);
+  float lTilt=(.05*sin(t*.23)+.03*wave(t*.3,5.))*open;
   vec2 ql=vec2(-p.x,p.y+p.x*lTilt);
   vec3 L=cone(ql,lOpen,vec3(1.1,1.,.86),1.5);
-  float lLen=1.-exp(-max(-p.x,0.)*7.);
+  float lLen=mix(1.,1.-exp(-max(-p.x,0.)*7.),open);
   float lPulse=.9+.1*sin(t*.9+1.)+.05*wave(t*1.3,2.);
-  vec3 left=L*lLen*lPulse*vec3(1.,.95,.88);
+  vec3 left=L*lLen*lPulse*lBody*vec3(1.,.95,.88);
 
   // Cool streak: narrower, opens to the right, on its own cycle.
   float rOpen=uSpread*.2*(1.+.3*sin(t*.71+2.)+.15*wave(t*.5,7.))*mix(.05,1.,open);
-  float rTilt=-.04*sin(t*.29+1.)+.03*wave(t*.33,11.);
+  float rTilt=(-.04*sin(t*.29+1.)+.03*wave(t*.33,11.))*open;
   vec2 qr=vec2(p.x,p.y-p.x*rTilt);
   vec3 R=cone(qr,rOpen,vec3(.92,1.,1.14),1.7);
-  float rLen=(1.-exp(-max(p.x,0.)*24.))*exp(-max(p.x,0.)*.25);
+  float rLen=mix(1.,1.-exp(-max(p.x,0.)*24.),open)*exp(-max(p.x,0.)*.25);
   float rPulse=.88+.12*sin(t*1.1)+.06*wave(t*1.6,4.);
-  vec3 right=R*rLen*rPulse*vec3(.86,.93,1.);
+  vec3 right=R*rLen*rPulse*rBody*vec3(.86,.93,1.);
+
+  // Each tip burns brighter as it closes in.
+  float pull=uReach*uReach;
+  float lHead=exp(-(pow(p.x-lTip,2.)*120.+p.y*p.y*5000.))*(1.-open);
+  float rHead=exp(-(pow(p.x-rTip,2.)*160.+p.y*p.y*6000.))*(1.-open);
+  vec3 heads=(vec3(1.,.78,.5)*lHead+vec3(.7,.84,1.)*rHead)*(.6+1.6*pull);
 
   // The hot point, with an amber fringe on the warm side and blue on the cool side.
   float d2=dot(p,p);
-  vec3 core=vec3(1.,.72,.42)*(.0008/(d2+.00022))*smoothstep(.02,-.04,p.x)
-           +vec3(.6,.75,1.)*(.0006/(d2+.00022))*smoothstep(-.02,.04,p.x);
+  vec3 core=(vec3(1.,.72,.42)*(.0008/(d2+.00022))*smoothstep(.02,-.04,p.x)
+            +vec3(.6,.75,1.)*(.0006/(d2+.00022))*smoothstep(-.02,.04,p.x))*open;
 
-  // Before it opens, the beam is one thin line across the width.
-  float line=exp(-abs(p.y)*mix(260.,60.,ig))*(1.-open)*ig*1.4;
-  vec3 lineCol=mix(vec3(1.,.7,.45),vec3(.65,.8,1.),smoothstep(-.3,.3,p.x));
+  // The connection: a bright bloom and a flare along the beam that settle back down.
+  vec3 burst=vec3(1.,.93,.84)*uFlash*(.014/(d2+.0026)+exp(-abs(p.y)*90.)*exp(-abs(p.x)*1.6)*1.4);
 
-  vec3 col=(left*.85+right*1.7)*ig+core*ig+lineCol*line;
-  col+=vec3(1.,.95,.9)*exp(-pow(abs(p.y)/(max(-p.x,0.)*lOpen*2.4+.05),1.2))*smoothstep(0.,.9,-p.x)*.16*ig;
+  vec3 col=(left*.85+right*1.7)*uLive+heads*uLive+core+burst;
+  col+=vec3(1.,.95,.9)*exp(-pow(abs(p.y)/(max(-p.x,0.)*lOpen*2.4+.05),1.2))*smoothstep(0.,.9,-p.x)*.16*open;
 
   col=1.-exp(-col*1.2);
   col+=(hash(gl_FragCoord.xy+fract(t)*91.)-.5)*.03;
   gl_FragColor=vec4(max(col,0.),1.);
 }`
 
-const INTRO_MS = 2600
+// The approach, then the connection: the cones open and the flash fades.
+const REACH_S = 1.9
+const OPEN_S = 1.4
+const FLASH_S = 0.6
+
+const ease = {
+  // Steady at first, then pulled in hard at the end.
+  pull: (x: number) => 0.3 * x + 0.7 * x ** 4,
+  outBack: (x: number) => 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2,
+}
+
+/** Intro state at `s` seconds after the beam first appears. */
+function timeline(s: number) {
+  const reach = Math.min(1, s / REACH_S)
+  const since = s - REACH_S
+  return {
+    live: Math.min(1, s / 0.3),
+    reach: ease.pull(reach),
+    open: since <= 0 ? 0 : ease.outBack(Math.min(1, since / OPEN_S)),
+    flash: since <= 0 ? 0 : Math.exp(-since / FLASH_S),
+  }
+}
 
 type Props = { className?: string; focus?: [number, number]; spread?: number }
 
@@ -108,7 +143,10 @@ export function LightBeam({ className = '', focus = [0.66, 0.56], spread = 0.42 
     const uTime = gl.getUniformLocation(prog, 'uTime')
     const uFocus = gl.getUniformLocation(prog, 'uFocus')
     const uSpread = gl.getUniformLocation(prog, 'uSpread')
-    const uIntro = gl.getUniformLocation(prog, 'uIntro')
+    const uLive = gl.getUniformLocation(prog, 'uLive')
+    const uReach = gl.getUniformLocation(prog, 'uReach')
+    const uOpen = gl.getUniformLocation(prog, 'uOpen')
+    const uFlash = gl.getUniformLocation(prog, 'uFlash')
 
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     // The beam is soft, so it renders below device resolution and is scaled up by CSS.
@@ -118,6 +156,9 @@ export function LightBeam({ className = '', focus = [0.66, 0.56], spread = 0.42 
     let raf = 0
     let visible = true
     let start = 0
+    // Dev only: ?beam=<seconds> holds the animation at that moment, for checking the intro.
+    const hold = import.meta.env.DEV ? new URLSearchParams(location.search).get('beam') : null
+    const frozen = hold === null ? null : Number(hold)
 
     const draw = (now: number) => {
       if (!start) start = now
@@ -125,8 +166,13 @@ export function LightBeam({ className = '', focus = [0.66, 0.56], spread = 0.42 
       eased.y += (aim.y - eased.y) * 0.04
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.uniform2f(uRes, canvas.width, canvas.height)
-      gl.uniform1f(uTime, reduce ? 4 : (now - start) / 1000)
-      gl.uniform1f(uIntro, reduce ? 1 : Math.min(1, (now - start) / INTRO_MS))
+      const s = reduce ? 30 : (frozen ?? (now - start) / 1000)
+      const k = timeline(s)
+      gl.uniform1f(uTime, s)
+      gl.uniform1f(uLive, k.live)
+      gl.uniform1f(uReach, k.reach)
+      gl.uniform1f(uOpen, k.open)
+      gl.uniform1f(uFlash, k.flash)
       // On tall, narrow screens the beam moves above the headline and opens wider.
       const narrow = canvas.width / canvas.height < 0.8
       gl.uniform2f(uFocus, (narrow ? 0.78 : fx) + eased.x * 0.03, (narrow ? 0.86 : fy) - eased.y * 0.03)
